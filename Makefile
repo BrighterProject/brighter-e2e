@@ -18,6 +18,16 @@ E2E_ADMIN_PASS ?= Adm1nSecret!
 export E2E_ADMIN_USER
 export E2E_ADMIN_PASS
 
+# Isolate e2e onto its OWN database on the shared Postgres instance, so runs
+# never seed into / wipe your local development `brighter` DB. All compose
+# services inherit this DB_URL (Make env overrides brighter-compose/.env).
+E2E_DB := brighter_e2e
+export DB_URL := postgres://brighter:brighter@db:5432/$(E2E_DB)
+# The Bulgarian FTS config is per-database (init-bulgarian-fts.sql only runs
+# against the default `brighter` DB on first cluster init), so a new e2e DB
+# must have it created explicitly or properties-ms inserts fail.
+FTS_INIT := ../brighter-postgres/init-bulgarian-fts.sql
+
 .PHONY: up seed seed-admin test e2e dispatch watch lint typecheck clean-e2e-db
 
 # GitHub repo + default service ref for the remote (manual) e2e workflow.
@@ -25,6 +35,14 @@ GH_REPO := BrighterProject/brighter-e2e
 REF ?= dev
 
 up:
+	$(COMPOSE) up -d --wait db
+	$(COMPOSE) exec -T db sh -c 'until pg_isready -U brighter -q; do sleep 1; done'
+	@if ! $(COMPOSE) exec -T db psql -U brighter -d brighter -tAc \
+	  "SELECT 1 FROM pg_database WHERE datname='$(E2E_DB)'" | grep -q 1; then \
+	  echo "Creating isolated e2e database '$(E2E_DB)' + Bulgarian FTS config..."; \
+	  $(COMPOSE) exec -T db psql -U brighter -d brighter -c "CREATE DATABASE $(E2E_DB)"; \
+	  $(COMPOSE) exec -T db psql -U brighter -d $(E2E_DB) < $(FTS_INIT); \
+	fi
 	$(COMPOSE) up -d --wait
 
 seed-admin:
@@ -58,5 +76,9 @@ typecheck:
 	uvx ty check e2e conftest.py
 
 clean-e2e-db:
-	$(COMPOSE) rm -fsv db || true
-	docker volume rm brighter-compose_pgdata || true
+	# Reset ONLY the isolated e2e database — never the dev `brighter` volume.
+	$(COMPOSE) exec -T db psql -U brighter -d brighter -c "DROP DATABASE IF EXISTS $(E2E_DB) WITH (FORCE)"
+	$(COMPOSE) exec -T db psql -U brighter -d brighter -c "CREATE DATABASE $(E2E_DB)"
+	$(COMPOSE) exec -T db psql -U brighter -d $(E2E_DB) < $(FTS_INIT)
+	# Recreate schema in the fresh DB by restarting the services that own tables.
+	$(COMPOSE) restart users-ms properties-ms bookings-ms payments-ms notifications-ms
