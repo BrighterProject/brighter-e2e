@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import httpx
 
-from e2e import bookings, properties, users
+from e2e import bookings, config, internal, properties, users
+from e2e.clients import mailpit
 from e2e.http import make_client
 
 # Valid BG EGN encoding DOB 1980-01-01, male (see bookings-ms test vectors).
@@ -125,3 +126,49 @@ def test_checkin_invalid_token_rejected() -> None:
     with make_client() as anon:
         resp = anon.get("/checkin/not-a-real-token")
         assert resp.status_code == 401
+
+
+def test_checkin_dispatch_job_sends_email_and_is_idempotent(
+    owner_client: tuple[httpx.Client, dict[str, str]],
+) -> None:
+    """Exercises POST /internal/checkin/dispatch — the scheduled-job path the
+    on-demand `GET /bookings/{id}/checkin-link` tests above never touch.
+
+    Bookings are created starting tomorrow (see e2e.bookings.create_booking),
+    which is within the dispatch job's default 2-day lead window, so a freshly
+    confirmed booking is immediately eligible for dispatch.
+    """
+    owner, _ = owner_client
+    prop = properties.create_property(owner)
+
+    with make_client() as guest:
+        rec = users.register_user(guest)
+        users.login(guest, rec["username"], rec["password"])
+        booking = bookings.create_booking(guest, prop["id"], email=rec["email"])
+        resp = owner.patch(
+            f"/bookings/{booking['id']}/status", json={"status": "confirmed"}
+        )
+        assert resp.status_code == 200
+
+    first_run = internal.trigger_checkin_job("dispatch")
+    assert first_run.returncode == 0, first_run.stderr
+
+    msg = mailpit.wait_for_email(rec["email"], subject_contains="check-in")
+    assert msg is not None
+
+    # Idempotent: checkin_link_sent_at is now set for this booking, so a
+    # second sweep must not send a duplicate email.
+    second_run = internal.trigger_checkin_job("dispatch")
+    assert second_run.returncode == 0, second_run.stderr
+
+    with httpx.Client(base_url=config.MAILPIT_URL, timeout=5.0) as c:
+        resp = c.get("/api/v1/search", params={"query": f"to:{rec['email']}"})
+        resp.raise_for_status()
+        messages = [
+            m
+            for m in resp.json().get("messages", [])
+            if "check-in" in m.get("Subject", "")
+        ]
+        assert len(messages) == 1, (
+            f"expected exactly one check-in email after two dispatch sweeps, got {len(messages)}"
+        )
