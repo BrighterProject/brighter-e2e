@@ -61,6 +61,11 @@ def create_property(
         "has_parking": False,
         "min_nights": 1,
         "cancellation_policy": cancellation_policy,
+        # Default to cash-only: card/bank_transfer require Stripe capabilities
+        # (Connect account / bank details) the owner hasn't set up. stripe-mock
+        # can't emulate Connect v2 accounts (see test_connect_onboard_via_stripe_v2
+        # xfail), so this is the only accepted_methods value every owner satisfies.
+        "payment_config": {"accepted_methods": ["cash"], "deposit_pct": 100},
         "translations": [
             {
                 "locale": "bg",

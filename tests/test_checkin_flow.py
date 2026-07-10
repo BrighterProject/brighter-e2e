@@ -16,7 +16,8 @@ from e2e import bookings, config, internal, properties, users
 from e2e.clients import mailpit
 from e2e.http import make_client
 
-# Valid BG EGN encoding DOB 1980-01-01, male (see bookings-ms test vectors).
+# Valid BG EGN encoding DOB 1980-01-01, female (9th digit '3' is odd — see
+# bookings-ms app/egn.py: even -> male, odd -> female).
 _EGN = "8001010034"
 
 
@@ -26,7 +27,7 @@ def _guest_payload(**overrides: object) -> dict[str, object]:
         "middle_name": "Petrov",
         "last_name": "Ivanov",
         "date_of_birth": "1980-01-01",
-        "gender": "male",
+        "gender": "female",
         "citizenship": "BG",
         "document_type": "id_card",
         "document_number": "123456789",
@@ -113,10 +114,10 @@ def test_checkin_egn_gender_mismatch_rejected_without_echo(
     token = link["token"]
 
     with make_client() as anon:
-        # EGN 8001010034 encodes MALE; submitting FEMALE must hard-fail (422)
+        # EGN 8001010034 encodes FEMALE; submitting MALE must hard-fail (422)
         # and the response body must never contain the raw EGN.
         resp = anon.post(
-            f"/checkin/{token}/guests", json=_guest_payload(gender="female")
+            f"/checkin/{token}/guests", json=_guest_payload(gender="male")
         )
         assert resp.status_code == 422, resp.text
         assert _EGN not in resp.text
