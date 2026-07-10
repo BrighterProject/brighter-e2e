@@ -116,9 +116,7 @@ def test_checkin_egn_gender_mismatch_rejected_without_echo(
     with make_client() as anon:
         # EGN 8001010034 encodes FEMALE; submitting MALE must hard-fail (422)
         # and the response body must never contain the raw EGN.
-        resp = anon.post(
-            f"/checkin/{token}/guests", json=_guest_payload(gender="male")
-        )
+        resp = anon.post(f"/checkin/{token}/guests", json=_guest_payload(gender="male"))
         assert resp.status_code == 422, resp.text
         assert _EGN not in resp.text
 
