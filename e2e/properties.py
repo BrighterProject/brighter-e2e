@@ -51,7 +51,6 @@ def create_property(
         "registration_number": f"E2E-{uuid.uuid4().hex[:12]}",
         "latitude": 42.6977,
         "longitude": 23.3219,
-        "price_per_night": "80.00",
         "currency": "EUR",
         "bedrooms": 1,
         "bathrooms": 1,
@@ -84,6 +83,15 @@ def create_property(
     resp = owner_client.post("/properties/", json=payload)
     resp.raise_for_status()
     record = resp.json()
+    # Pricing is calendar-only: set a flat weekday rate on every day so the stay
+    # is fully priced. bookings-ms rejects unpriced nights (409), and unpriced
+    # properties are hidden from public listings, so this is required for the
+    # property to be bookable and visible.
+    weekday_prices = [{"weekday": wd, "price": "80.00"} for wd in range(7)]
+    price_resp = owner_client.put(
+        f"/properties/{record['id']}/pricing/weekdays", json=weekday_prices
+    )
+    price_resp.raise_for_status()
     if approve:
         _approve_property(record["id"])
     return record
