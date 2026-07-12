@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import uuid
 from typing import Any
@@ -83,13 +84,18 @@ def create_property(
     resp = owner_client.post("/properties/", json=payload)
     resp.raise_for_status()
     record = resp.json()
-    # Pricing is calendar-only: set a flat weekday rate on every day so the stay
-    # is fully priced. bookings-ms rejects unpriced nights (409), and unpriced
-    # properties are hidden from public listings, so this is required for the
-    # property to be bookable and visible.
-    weekday_prices = [{"weekday": wd, "price": "80.00"} for wd in range(7)]
+    # Pricing is per-date calendar-only: price every night across the booking
+    # horizon in one bulk upsert so the stay is fully priced. bookings-ms rejects
+    # unpriced nights (409), and unpriced properties are hidden from public
+    # listings, so this is required for the property to be bookable and visible.
+    today = dt.date.today()
     price_resp = owner_client.put(
-        f"/properties/{record['id']}/pricing/weekdays", json=weekday_prices
+        f"/properties/{record['id']}/pricing/dates",
+        json={
+            "start_date": today.isoformat(),
+            "end_date": (today + dt.timedelta(days=365)).isoformat(),
+            "price": "80.00",
+        },
     )
     price_resp.raise_for_status()
     if approve:
